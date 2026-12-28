@@ -6,6 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="献立ノート">
+  <link rel="apple-touch-icon" href="icon.png">
   <title>献立・買い物・ストック管理</title>
   <style>
     :root {
@@ -255,7 +256,7 @@
       color: var(--text);
     }
 
-    /* ストック（スワイプ改善＋↑↓ボタン） */
+    /* ストック（iPhoneタッチ完全対応＋↑↓ボタン） */
     .stock-row {
       display: flex;
       align-items: center;
@@ -274,12 +275,13 @@
     .drag-handle {
       font-size: 20px;
       color: var(--text-sub);
-      padding: 8px 10px;
+      padding: 8px 12px;
       margin: -8px 0 -8px -6px;
       cursor: grab;
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
+      -webkit-touch-callout: none;
     }
     .drag-handle:active { cursor: grabbing; color: var(--primary); }
     .move-btns {
@@ -454,7 +456,7 @@
         <button class="btn-primary" style="white-space:nowrap;" onclick="addStock()">追加</button>
       </div>
     </div>
-    <p style="font-size:12px; color:var(--text-sub); margin:0 0 10px 2px;">※「↑↓」ボタン、または左の「≡」をドラッグして並び替えできます</p>
+    <p style="font-size:12px; color:var(--text-sub); margin:0 0 10px 2px;">※「▲▼」ボタン、または左の「≡」をドラッグして並び替えできます</p>
     <div id="stock-list"></div>
   </section>
 
@@ -550,7 +552,9 @@
     <label>レシピ名</label>
     <input type="text" id="rec-name" placeholder="例：からあげ（1kg）">
     <label>材料（1行に1つずつ入力・分量もOK）</label>
-    <textarea id="rec-ings" rows="6" placeholder="鶏もも肉 約1kg&#10;しょうゆ 大さじ2&#10;酒 大さじ1"></textarea>
+    <textarea id="rec-ings" rows="6" placeholder="鶏もも肉 約1kg
+しょうゆ 大さじ2
+酒 大さじ1"></textarea>
     <label>作り方メモ</label>
     <textarea id="rec-memo" rows="4" placeholder="下味をつけて30分置く…"></textarea>
     <div class="flex-row" style="margin-top:10px;">
@@ -836,7 +840,7 @@
     closeModal('modal-recipe');
   }
 
-  // ===== 3. ストック管理（↑↓ボタン＋スワイプ改善） =====
+  // ===== 3. ストック管理（iPhoneタッチ操作＋↑↓ボタン） =====
   const statusMap = {
     ok:   { label: 'あり',       cls: 'st-ok',   next: 'low' },
     low:  { label: '残りわずか', cls: 'st-low',  next: 'none' },
@@ -881,41 +885,62 @@
   }
 
   function attachStockDrag(handle, card) {
-    handle.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+    let dragging = false;
+
+    const moveAtY = (y) => {
       const list = document.getElementById('stock-list');
+      const siblings = [...list.querySelectorAll('.stock-row:not(.dragging)')];
+      const afterEl = siblings.find(el => {
+        const box = el.getBoundingClientRect();
+        return y < box.top + box.height / 2;
+      });
+      if (afterEl) {
+        list.insertBefore(card, afterEl);
+      } else {
+        list.appendChild(card);
+      }
+    };
+
+    const finishDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      card.classList.remove('dragging');
+      const list = document.getElementById('stock-list');
+      const ids = [...list.querySelectorAll('.stock-row')].map(el => el.dataset.id);
+      appData.stocks = ids.map(id => appData.stocks.find(s => s.id === id)).filter(Boolean);
+      saveData();
+      renderStock();
+    };
+
+    // iPhoneなどのタッチ操作用（画面スクロールを止めて確実につかむ）
+    handle.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      dragging = true;
       card.classList.add('dragging');
-      handle.setPointerCapture(e.pointerId);
+    }, { passive: false });
 
-      const onMove = (ev) => {
-        const y = ev.clientY;
-        const siblings = [...list.querySelectorAll('.stock-row:not(.dragging)')];
-        const afterEl = siblings.find(el => {
-          const box = el.getBoundingClientRect();
-          return y < box.top + box.height / 2;
-        });
-        if (afterEl) {
-          list.insertBefore(card, afterEl);
-        } else {
-          list.appendChild(card);
-        }
+    handle.addEventListener('touchmove', (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      moveAtY(e.touches[0].clientY);
+    }, { passive: false });
+
+    handle.addEventListener('touchend', finishDrag);
+    handle.addEventListener('touchcancel', finishDrag);
+
+    // PCマウス操作用
+    handle.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      dragging = true;
+      card.classList.add('dragging');
+      const onMouseMove = (ev) => moveAtY(ev.clientY);
+      const onMouseUp = () => {
+        document.removeEventListener('mousemove', onMouseMove);
+        document.removeEventListener('mouseup', onMouseUp);
+        finishDrag();
       };
-
-      const onUp = () => {
-        card.classList.remove('dragging');
-        handle.removeEventListener('pointermove', onMove);
-        handle.removeEventListener('pointerup', onUp);
-        handle.removeEventListener('pointercancel', onUp);
-
-        const ids = [...list.querySelectorAll('.stock-row')].map(el => el.dataset.id);
-        appData.stocks = ids.map(id => appData.stocks.find(s => s.id === id)).filter(Boolean);
-        saveData();
-        renderStock();
-      };
-
-      handle.addEventListener('pointermove', onMove);
-      handle.addEventListener('pointerup', onUp);
-      handle.addEventListener('pointercancel', onUp);
+      document.addEventListener('mousemove', onMouseMove);
+      document.addEventListener('mouseup', onMouseUp);
     });
   }
 

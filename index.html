@@ -213,20 +213,61 @@
     }
     .day-row {
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: 10px;
+      cursor: pointer;
     }
     .day-label {
       min-width: 72px;
       font-weight: 700;
       font-size: 14px;
       color: var(--primary);
+      padding-top: 1px;
     }
     .day-menu {
       flex: 1;
       font-size: 15px;
+      line-height: 1.5;
+    }
+    .day-menu-line {
+      padding: 1px 0;
     }
     .day-empty { color: var(--text-sub); opacity: 0.6; font-size: 14px; }
+
+    /* 献立モーダル内の選択リスト */
+    .selected-menu-list {
+      margin-bottom: 12px;
+    }
+    .selected-menu-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin-bottom: 6px;
+    }
+    .selected-menu-name {
+      flex: 1;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .recipe-pick-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .recipe-pick-btn {
+      background: var(--primary-light);
+      color: var(--primary);
+      border: 1px solid var(--primary);
+      padding: 7px 12px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 600;
+    }
 
     /* レシピ */
     .ing-list {
@@ -256,7 +297,7 @@
       color: var(--text);
     }
 
-    /* ストック（iPhoneタッチ完全対応＋↑↓ボタン） */
+    /* ストック */
     .stock-row {
       display: flex;
       align-items: center;
@@ -522,21 +563,28 @@
   </button>
 </nav>
 
-<!-- 献立編集モーダル -->
+<!-- 献立編集モーダル（複数選択・順番変更対応） -->
 <div id="modal-menu" class="modal-bg">
   <div class="modal-box">
     <div class="modal-header">
       <h3 id="modal-menu-date"></h3>
       <button class="btn-sub" onclick="closeModal('modal-menu')">閉じる</button>
     </div>
-    <label>登録レシピから選ぶ</label>
-    <select id="menu-recipe-select" onchange="applyRecipeToMenu()">
-      <option value="">-- レシピを選択 --</option>
-    </select>
-    <label>または自由に入力</label>
-    <input type="text" id="menu-text-input" placeholder="例：からあげ、土鍋ごはん">
+
+    <label>選んだ献立（▲▼で順番を変更できます）</label>
+    <div id="selected-menu-list" class="selected-menu-list"></div>
+
+    <label>登録レシピから追加（タップで複数選べます）</label>
+    <div id="recipe-pick-list" class="recipe-pick-list"></div>
+
+    <label>自由入力で追加</label>
+    <div class="flex-row" style="margin-bottom:14px;">
+      <input type="text" id="menu-text-input" placeholder="例：味噌汁、ごはん">
+      <button class="btn-sub" style="white-space:nowrap;" onclick="addManualMenuItem()">追加</button>
+    </div>
+
     <div class="flex-row" style="margin-top:10px;">
-      <button class="btn-danger" style="flex:1;" onclick="saveMenu(true)">削除</button>
+      <button class="btn-danger" style="flex:1;" onclick="saveMenu(true)">全部消す</button>
       <button class="btn-primary" style="flex:2;" onclick="saveMenu(false)">保存</button>
     </div>
   </div>
@@ -602,6 +650,7 @@
 
   let appData = loadData();
   let editingDateKey = '';
+  let editingMenuItems = [];
   let editingRecipeId = null;
 
   // ===== テーマ（ナイトモード / ライトモード） =====
@@ -663,7 +712,15 @@
     document.getElementById(id).classList.remove('open');
   }
 
-  // ===== 1. 献立表 =====
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&')
+      .replace(/</g, '<')
+      .replace(/>/g, '>')
+      .replace(/"/g, '"');
+  }
+
+  // ===== 1. 献立表（複数選択・縦並び・順番変更） =====
   function parseLocalDate(str) {
     const [y, m, d] = str.split('-').map(Number);
     return new Date(y, m - 1, d);
@@ -710,15 +767,20 @@
       const d = new Date(base);
       d.setDate(base.getDate() + i);
       const key = formatDateKey(d);
-      const val = appData.menus[key] || '';
+      const rawVal = appData.menus[key] || '';
+      const lines = rawVal.split('\n').map(s => s.trim()).filter(Boolean);
       const label = `${d.getMonth()+1}/${d.getDate()}(${daysJp[d.getDay()]})`;
+
+      const menuHtml = lines.length
+        ? lines.map(line => `<div class="day-menu-line">${escapeHtml(line)}</div>`).join('')
+        : 'タップして献立を入力';
 
       const card = document.createElement('div');
       card.className = 'card day-row';
       card.onclick = () => openMenuModal(key, label);
       card.innerHTML = `
         <div class="day-label">${label}</div>
-        <div class="day-menu ${val ? '' : 'day-empty'}">${val || 'タップして献立を入力'}</div>
+        <div class="day-menu ${lines.length ? '' : 'day-empty'}">${menuHtml}</div>
       `;
       list.appendChild(card);
     }
@@ -727,30 +789,97 @@
   function openMenuModal(key, label) {
     editingDateKey = key;
     document.getElementById('modal-menu-date').textContent = label + ' の献立';
-    document.getElementById('menu-text-input').value = appData.menus[key] || '';
+    document.getElementById('menu-text-input').value = '';
 
-    const sel = document.getElementById('menu-recipe-select');
-    sel.innerHTML = '<option value="">-- レシピを選択 --</option>';
-    appData.recipes.forEach(r => {
-      const opt = document.createElement('option');
-      opt.value = r.name;
-      opt.textContent = r.name;
-      sel.appendChild(opt);
-    });
+    const rawVal = appData.menus[key] || '';
+    editingMenuItems = rawVal.split('\n').map(s => s.trim()).filter(Boolean);
+
+    renderSelectedMenuItems();
+    renderRecipePickList();
     document.getElementById('modal-menu').classList.add('open');
   }
 
-  function applyRecipeToMenu() {
-    const val = document.getElementById('menu-recipe-select').value;
-    if (val) document.getElementById('menu-text-input').value = val;
+  function renderSelectedMenuItems() {
+    const box = document.getElementById('selected-menu-list');
+    box.innerHTML = '';
+
+    if (editingMenuItems.length === 0) {
+      box.innerHTML = '<div style="font-size:13px; color:var(--text-sub); padding:8px 0;">まだ選ばれていません</div>';
+      return;
+    }
+
+    const lastIdx = editingMenuItems.length - 1;
+    editingMenuItems.forEach((name, idx) => {
+      const row = document.createElement('div');
+      row.className = 'selected-menu-item';
+      row.innerHTML = `
+        <span class="selected-menu-name">${escapeHtml(name)}</span>
+        <div class="move-btns">
+          <button class="move-btn" ${idx === 0 ? 'disabled' : ''} onclick="moveEditingMenu(${idx}, -1)" aria-label="上へ">▲</button>
+          <button class="move-btn" ${idx === lastIdx ? 'disabled' : ''} onclick="moveEditingMenu(${idx}, 1)" aria-label="下へ">▼</button>
+        </div>
+        <button class="btn-danger" style="padding:6px 10px;" onclick="removeEditingMenu(${idx})">×</button>
+      `;
+      box.appendChild(row);
+    });
+  }
+
+  function renderRecipePickList() {
+    const box = document.getElementById('recipe-pick-list');
+    box.innerHTML = '';
+
+    if (appData.recipes.length === 0) {
+      box.innerHTML = '<span style="font-size:12px; color:var(--text-sub);">登録レシピがまだありません</span>';
+      return;
+    }
+
+    appData.recipes.forEach(r => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'recipe-pick-btn';
+      btn.textContent = '＋ ' + r.name;
+      btn.onclick = () => {
+        editingMenuItems.push(r.name);
+        renderSelectedMenuItems();
+      };
+      box.appendChild(btn);
+    });
+  }
+
+  function addManualMenuItem() {
+    const inp = document.getElementById('menu-text-input');
+    const val = inp.value.trim();
+    if (!val) return;
+    editingMenuItems.push(val);
+    inp.value = '';
+    renderSelectedMenuItems();
+  }
+
+  function moveEditingMenu(idx, dir) {
+    const target = idx + dir;
+    if (target < 0 || target >= editingMenuItems.length) return;
+    const tmp = editingMenuItems[idx];
+    editingMenuItems[idx] = editingMenuItems[target];
+    editingMenuItems[target] = tmp;
+    renderSelectedMenuItems();
+  }
+
+  function removeEditingMenu(idx) {
+    editingMenuItems.splice(idx, 1);
+    renderSelectedMenuItems();
   }
 
   function saveMenu(isDelete) {
-    const val = document.getElementById('menu-text-input').value.trim();
-    if (isDelete || !val) {
+    // 入力欄に文字が残っていたら一緒に追加しておく
+    const pending = document.getElementById('menu-text-input').value.trim();
+    if (!isDelete && pending) {
+      editingMenuItems.push(pending);
+    }
+
+    if (isDelete || editingMenuItems.length === 0) {
       delete appData.menus[editingDateKey];
     } else {
-      appData.menus[editingDateKey] = val;
+      appData.menus[editingDateKey] = editingMenuItems.join('\n');
     }
     saveData();
     renderMenu();
@@ -770,16 +899,16 @@
       card.className = 'card';
 
       const chips = r.ingredients.map(ing =>
-        `<span class="ing-chip" onclick="addShopItem('${ing.replace(/'/g, "\\'")}', 'レシピ')">＋ ${ing}</span>`
+        `<span class="ing-chip" onclick="addShopItem('${ing.replace(/'/g, "\\'")}', 'レシピ')">＋ ${escapeHtml(ing)}</span>`
       ).join('');
 
       card.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center;">
-          <strong style="font-size:16px;">${r.name}</strong>
+          <strong style="font-size:16px;">${escapeHtml(r.name)}</strong>
           <button class="btn-sub" onclick="openRecipeModal('${r.id}')">編集</button>
         </div>
         <div class="ing-list">${chips}</div>
-        ${r.memo ? `<div class="recipe-memo">${r.memo}</div>` : ''}
+        ${r.memo ? `<div class="recipe-memo">${escapeHtml(r.memo)}</div>` : ''}
       `;
       list.appendChild(card);
     });
@@ -859,7 +988,7 @@
       card.dataset.id = s.id;
       card.innerHTML = `
         <span class="drag-handle" aria-label="ドラッグして並び替え">≡</span>
-        <strong style="flex:1; font-size:15px;">${s.name}</strong>
+        <strong style="flex:1; font-size:15px;">${escapeHtml(s.name)}</strong>
         <div class="move-btns">
           <button class="move-btn" ${idx === 0 ? 'disabled' : ''} onclick="moveStock(${idx}, -1)" aria-label="上へ">▲</button>
           <button class="move-btn" ${idx === lastIdx ? 'disabled' : ''} onclick="moveStock(${idx}, 1)" aria-label="下へ">▼</button>
@@ -912,7 +1041,6 @@
       renderStock();
     };
 
-    // iPhoneなどのタッチ操作用（画面スクロールを止めて確実につかむ）
     handle.addEventListener('touchstart', (e) => {
       e.preventDefault();
       dragging = true;
@@ -928,7 +1056,6 @@
     handle.addEventListener('touchend', finishDrag);
     handle.addEventListener('touchcancel', finishDrag);
 
-    // PCマウス操作用
     handle.addEventListener('mousedown', (e) => {
       e.preventDefault();
       dragging = true;
@@ -1005,8 +1132,8 @@
       row.className = 'shop-item';
       row.innerHTML = `
         <input type="checkbox" ${item.done ? 'checked' : ''} onchange="toggleShopDone('${item.id}')">
-        <span class="shop-text ${item.done ? 'done' : ''}">${item.name}</span>
-        <span class="shop-src">${item.src}</span>
+        <span class="shop-text ${item.done ? 'done' : ''}">${escapeHtml(item.name)}</span>
+        <span class="shop-src">${escapeHtml(item.src)}</span>
       `;
       list.appendChild(row);
     });

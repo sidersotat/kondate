@@ -528,9 +528,13 @@
     <div id="menu-list"></div>
   </section>
 
-  <!-- 2. レシピ -->
+  <!-- 2. レシピ（検索機能つき） -->
   <section id="tab-recipes" class="tab-page">
-    <button class="btn-primary btn-block" style="margin-bottom:12px;" onclick="openRecipeModal()">＋ 新しいレシピを登録</button>
+    <button class="btn-primary btn-block" style="margin-bottom:10px;" onclick="openRecipeModal()">＋ 新しいレシピを登録</button>
+    <div class="flex-row" style="margin-bottom:10px;">
+      <input type="text" id="recipe-search" placeholder="🔍 レシピ名・材料・メモで検索" oninput="renderRecipes()" style="margin-bottom:0;">
+      <button class="btn-sub" onclick="clearRecipeSearch()" style="white-space:nowrap;">クリア</button>
+    </div>
     <p style="font-size:12px; color:var(--text-sub); margin:0 0 10px 2px;">※材料のボタンをタップすると、買い物メモに追加されます</p>
     <div id="recipe-list"></div>
   </section>
@@ -548,7 +552,7 @@
     <div id="stock-list"></div>
   </section>
 
-  <!-- 4. 買い物メモ -->
+  <!-- 4. 買い物メモ（自由メモ欄つき） -->
   <section id="tab-shop" class="tab-page">
     <div class="card">
       <div class="flex-row">
@@ -560,7 +564,15 @@
       <div id="shop-list"></div>
       <div id="shop-empty" style="text-align:center; color:var(--text-sub); padding:20px 0; font-size:14px;">買い物メモは空です</div>
     </div>
-    <button class="btn-danger btn-block" onclick="clearDoneShop()">チェック済みをまとめて消す</button>
+    <button class="btn-danger btn-block" style="margin-bottom:14px;" onclick="clearDoneShop()">チェック済みをまとめて消す</button>
+
+    <div class="card">
+      <label for="shop-memo-input">📝 買い物メモ欄（自由記入・自動保存）</label>
+      <textarea id="shop-memo-input" rows="4" placeholder="例：卵は特売の方を買う、ドラッグストアで洗剤も見る、ポイントカード忘れない" oninput="onInputShopMemo()" style="margin-bottom:6px;"></textarea>
+      <div style="text-align:right;">
+        <button class="btn-sub" style="padding:5px 10px; font-size:12px;" onclick="clearShopMemo()">メモを消す</button>
+      </div>
+    </div>
   </section>
 
   <!-- 5. 単価計算機 -->
@@ -739,6 +751,7 @@
       { id: 's4', name: '片栗粉', status: 'ok' }
     ],
     shopping: [],
+    shopMemo: '',
     menuStartDate: ''
   };
 
@@ -746,6 +759,7 @@
   let editingDateKey = '';
   let editingMenuItems = [];
   let editingRecipeId = null;
+  let shopMemoTimer = null;
 
   // ===== テーマ（ナイトモード / ライトモード） =====
   function applyTheme(mode) {
@@ -776,7 +790,9 @@
   function loadData() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
-      return raw ? JSON.parse(raw) : JSON.parse(JSON.stringify(defaultData));
+      const parsed = raw ? JSON.parse(raw) : JSON.parse(JSON.stringify(defaultData));
+      if (typeof parsed.shopMemo !== 'string') parsed.shopMemo = '';
+      return parsed;
     } catch (e) {
       return JSON.parse(JSON.stringify(defaultData));
     }
@@ -796,6 +812,7 @@
       recipes: Array.isArray(newData.recipes) ? newData.recipes : [],
       stocks: Array.isArray(newData.stocks) ? newData.stocks : [],
       shopping: Array.isArray(newData.shopping) ? newData.shopping : [],
+      shopMemo: typeof newData.shopMemo === 'string' ? newData.shopMemo : '',
       menuStartDate: newData.menuStartDate || ''
     };
     menuStartDateStr = appData.menuStartDate || formatDateKey(new Date());
@@ -1051,15 +1068,34 @@
     closeModal('modal-menu');
   }
 
-  // ===== 2. レシピ =====
+  // ===== 2. レシピ（検索機能つき） =====
+  function clearRecipeSearch() {
+    document.getElementById('recipe-search').value = '';
+    renderRecipes();
+  }
+
   function renderRecipes() {
     const list = document.getElementById('recipe-list');
     list.innerHTML = '';
+
+    const keyword = (document.getElementById('recipe-search')?.value || '').trim().toLowerCase();
+    const filtered = appData.recipes.filter(r => {
+      if (!keyword) return true;
+      const target = (r.name + ' ' + r.ingredients.join(' ') + ' ' + (r.memo || '')).toLowerCase();
+      return target.includes(keyword);
+    });
+
     if (appData.recipes.length === 0) {
       list.innerHTML = '<div style="text-align:center;color:var(--text-sub);padding:20px;">レシピがまだありません</div>';
       return;
     }
-    appData.recipes.forEach(r => {
+
+    if (filtered.length === 0) {
+      list.innerHTML = '<div style="text-align:center;color:var(--text-sub);padding:20px;">該当するレシピが見つかりませんでした</div>';
+      return;
+    }
+
+    filtered.forEach(r => {
       const card = document.createElement('div');
       card.className = 'card';
 
@@ -1260,7 +1296,7 @@
     renderStock();
   }
 
-  // ===== 4. 買い物メモ（重複は ×2、×3 とまとめる） =====
+  // ===== 4. 買い物メモ（重複は ×2、×3 とまとめる ＋ 自由メモ欄） =====
   function addShopItem(name, src) {
     const cleanName = name.trim();
     const existing = appData.shopping.find(item => !item.done && item.name === cleanName);
@@ -1294,6 +1330,13 @@
   function renderShop() {
     const list = document.getElementById('shop-list');
     const empty = document.getElementById('shop-empty');
+    const memoEl = document.getElementById('shop-memo-input');
+
+    // 入力中のカーソルが飛ばないように、フォーカス外または値が異なるときだけ反映
+    if (memoEl && document.activeElement !== memoEl) {
+      memoEl.value = appData.shopMemo || '';
+    }
+
     list.innerHTML = '';
 
     if (appData.shopping.length === 0) {
@@ -1314,6 +1357,25 @@
       `;
       list.appendChild(row);
     });
+  }
+
+  function onInputShopMemo() {
+    const val = document.getElementById('shop-memo-input').value;
+    appData.shopMemo = val;
+    localStorage.setItem(STORE_KEY, JSON.stringify(appData));
+    clearTimeout(shopMemoTimer);
+    shopMemoTimer = setTimeout(() => {
+      saveData(false);
+    }, 500);
+  }
+
+  function clearShopMemo() {
+    if (!appData.shopMemo) return;
+    if (!confirm('買い物メモ欄の内容を消しますか？')) return;
+    appData.shopMemo = '';
+    document.getElementById('shop-memo-input').value = '';
+    saveData(false);
+    showToast('メモを消しました');
   }
 
   function toggleShopDone(id) {

@@ -71,7 +71,13 @@
       font-weight: 700;
     }
 
-    .theme-btn {
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .icon-btn {
       background: var(--bg);
       color: var(--text);
       border: 1px solid var(--border);
@@ -418,7 +424,7 @@
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.25s;
-      z-index: 300;
+      z-index: 500;
       white-space: nowrap;
     }
     #toast.show { opacity: 1; }
@@ -453,13 +459,27 @@
     .modal-header h3 { margin: 0; font-size: 17px; }
     .flex-row { display: flex; gap: 8px; }
     .flex-row > input { margin-bottom: 0; }
+    .backup-note {
+      font-size: 12px;
+      color: var(--text-sub);
+      line-height: 1.5;
+      margin: 0 0 10px 0;
+    }
+    .backup-divider {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 16px 0;
+    }
   </style>
 </head>
 <body>
 
 <header>
   <h1 id="page-title">献立表</h1>
-  <button id="theme-toggle" class="theme-btn" onclick="toggleTheme()" aria-label="テーマ切り替え">🌙</button>
+  <div class="header-actions">
+    <button class="icon-btn" onclick="openBackupModal()" aria-label="データのバックアップと復元">💾</button>
+    <button id="theme-toggle" class="icon-btn" onclick="toggleTheme()" aria-label="テーマ切り替え">🌙</button>
+  </div>
 </header>
 
 <div class="container">
@@ -562,6 +582,28 @@
     <span class="nav-icon">🧮</span><span>単価比較</span>
   </button>
 </nav>
+
+<!-- バックアップ＆復元モーダル -->
+<div id="modal-backup" class="modal-bg">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3>💾 データのバックアップ・復元</h3>
+      <button class="btn-sub" onclick="closeModal('modal-backup')">閉じる</button>
+    </div>
+
+    <label>① 今のデータを保存する（書き出し）</label>
+    <p class="backup-note">下のボタンを押してコピーし、iPhoneの「メモ」アプリなどに貼り付けて保存しておくと安心です。</p>
+    <button class="btn-primary btn-block" style="margin-bottom:8px;" onclick="copyBackupData()">📋 データをコピーする</button>
+    <textarea id="backup-export-text" rows="3" readonly style="font-size:11px;" placeholder="ここにバックアップ用の文字が表示されます"></textarea>
+
+    <hr class="backup-divider">
+
+    <label>② 保存したデータから戻す（復元）</label>
+    <p class="backup-note">メモアプリに保存しておいた文字を下に貼り付けて、ボタンを押してください。※今のデータは上書きされます。</p>
+    <textarea id="backup-import-text" rows="4" style="font-size:11px;" placeholder="ここに保存した文字を貼り付けてください"></textarea>
+    <button class="btn-sub btn-block" style="border-color:var(--primary); color:var(--primary);" onclick="importBackupData()">🔄 この内容で復元する</button>
+  </div>
+</div>
 
 <!-- 献立編集モーダル（複数選択・順番変更対応） -->
 <div id="modal-menu" class="modal-bg">
@@ -697,7 +739,7 @@
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.classList.add('show');
-    setTimeout(() => el.classList.remove('show'), 1800);
+    setTimeout(() => el.classList.remove('show'), 2000);
   }
 
   function switchTab(tabId, title, btn) {
@@ -718,6 +760,66 @@
       .replace(/</g, '<')
       .replace(/>/g, '>')
       .replace(/"/g, '"');
+  }
+
+  // ===== バックアップ・復元 =====
+  function openBackupModal() {
+    const exp = document.getElementById('backup-export-text');
+    exp.value = JSON.stringify(appData);
+    document.getElementById('backup-import-text').value = '';
+    document.getElementById('modal-backup').classList.add('open');
+  }
+
+  function copyBackupData() {
+    const exp = document.getElementById('backup-export-text');
+    exp.value = JSON.stringify(appData);
+    exp.select();
+    exp.setSelectionRange(0, 999999);
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(exp.value).then(() => {
+        showToast('バックアップをコピーしました！');
+      }).catch(() => {
+        document.execCommand('copy');
+        showToast('コピーしました！（メモに貼り付けてください）');
+      });
+    } else {
+      document.execCommand('copy');
+      showToast('コピーしました！（メモに貼り付けてください）');
+    }
+  }
+
+  function importBackupData() {
+    const raw = document.getElementById('backup-import-text').value.trim();
+    if (!raw) {
+      alert('復元する文字を貼り付けてください。');
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null) {
+        throw new Error('invalid');
+      }
+      if (!confirm('今のデータを上書きして、貼り付けた内容で復元しますか？')) return;
+
+      appData = {
+        menus: parsed.menus && typeof parsed.menus === 'object' ? parsed.menus : {},
+        recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
+        stocks: Array.isArray(parsed.stocks) ? parsed.stocks : [],
+        shopping: Array.isArray(parsed.shopping) ? parsed.shopping : [],
+        menuStartDate: parsed.menuStartDate || ''
+      };
+      menuStartDateStr = appData.menuStartDate || formatDateKey(new Date());
+      saveData();
+      renderMenu();
+      renderRecipes();
+      renderStock();
+      renderShop();
+      closeModal('modal-backup');
+      showToast('データを復元しました！');
+    } catch (e) {
+      alert('文字の形式が正しくありません。コピーし忘れた部分がないか確認してください。');
+    }
   }
 
   // ===== 1. 献立表（複数選択・縦並び・順番変更） =====
@@ -870,7 +972,6 @@
   }
 
   function saveMenu(isDelete) {
-    // 入力欄に文字が残っていたら一緒に追加しておく
     const pending = document.getElementById('menu-text-input').value.trim();
     if (!isDelete && pending) {
       editingMenuItems.push(pending);

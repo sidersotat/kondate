@@ -1260,17 +1260,27 @@
     renderStock();
   }
 
-  // ===== 4. 買い物メモ =====
+  // ===== 4. 買い物メモ（重複は ×2、×3 とまとめる） =====
   function addShopItem(name, src) {
-    appData.shopping.push({
-      id: 'sh_' + Date.now() + Math.random(),
-      name,
-      src,
-      done: false
-    });
+    const cleanName = name.trim();
+    const existing = appData.shopping.find(item => !item.done && item.name === cleanName);
+
+    if (existing) {
+      existing.count = (existing.count || 1) + 1;
+      showToast(`「${cleanName}」を ×${existing.count} にしました`);
+    } else {
+      appData.shopping.push({
+        id: 'sh_' + Date.now() + Math.random(),
+        name: cleanName,
+        src,
+        count: 1,
+        done: false
+      });
+      showToast(`「${cleanName}」を買い物メモに追加しました`);
+    }
+
     saveData();
     renderShop();
-    showToast(`「${name}」を買い物メモに追加しました`);
   }
 
   function addShopManual() {
@@ -1293,11 +1303,13 @@
     empty.style.display = 'none';
 
     appData.shopping.forEach(item => {
+      const count = item.count || 1;
+      const countText = count > 1 ? ` <strong>×${count}</strong>` : '';
       const row = document.createElement('div');
       row.className = 'shop-item';
       row.innerHTML = `
         <input type="checkbox" ${item.done ? 'checked' : ''} onchange="toggleShopDone('${item.id}')">
-        <span class="shop-text ${item.done ? 'done' : ''}">${escapeHtml(item.name)}</span>
+        <span class="shop-text ${item.done ? 'done' : ''}">${escapeHtml(item.name)}${countText}</span>
         <span class="shop-src">${escapeHtml(item.src)}</span>
       `;
       list.appendChild(row);

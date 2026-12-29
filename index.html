@@ -84,12 +84,26 @@
       width: 38px;
       height: 38px;
       border-radius: 50%;
-      font-size: 18px;
+      font-size: 17px;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: 0;
+      position: relative;
     }
+    .sync-dot {
+      position: absolute;
+      bottom: 2px;
+      right: 2px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #999;
+      border: 2px solid var(--card);
+    }
+    .sync-dot.online { background: var(--success); }
+    .sync-dot.syncing { background: var(--warning); }
+    .sync-dot.error { background: var(--danger); }
 
     .container {
       padding: 14px;
@@ -470,6 +484,16 @@
       border-top: 1px solid var(--border);
       margin: 16px 0;
     }
+    .sync-status-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 13px;
+      line-height: 1.6;
+      margin-bottom: 12px;
+      word-break: break-all;
+    }
   </style>
 </head>
 <body>
@@ -477,6 +501,9 @@
 <header>
   <h1 id="page-title">献立表</h1>
   <div class="header-actions">
+    <button class="icon-btn" onclick="openSyncModal()" aria-label="クラウド同期とログイン">
+      ☁️<span id="sync-dot" class="sync-dot"></span>
+    </button>
     <button class="icon-btn" onclick="openBackupModal()" aria-label="データのバックアップと復元">💾</button>
     <button id="theme-toggle" class="icon-btn" onclick="toggleTheme()" aria-label="テーマ切り替え">🌙</button>
   </div>
@@ -583,6 +610,31 @@
   </button>
 </nav>
 
+<!-- クラウド同期＆Googleログインモーダル -->
+<div id="modal-sync" class="modal-bg">
+  <div class="modal-box">
+    <div class="modal-header">
+      <h3>☁️ クラウド自動同期</h3>
+      <button class="btn-sub" onclick="closeModal('modal-sync')">閉じる</button>
+    </div>
+
+    <div id="sync-status-text" class="sync-status-box">
+      状態：未ログイン（この端末の中だけに保存されています）
+    </div>
+
+    <div id="sync-logged-out-area">
+      <p class="backup-note">Googleアカウントでログインすると、PCとスマホで献立・レシピ・ストック・買い物メモがリアルタイムに自動同期されます。</p>
+      <button class="btn-primary btn-block" onclick="window.firebaseLogin && window.firebaseLogin()">🔐 Googleでログイン</button>
+    </div>
+
+    <div id="sync-logged-in-area" style="display:none;">
+      <p class="backup-note">このアカウントの専用スペースに自動保存されています。他の人から見ることはできません。</p>
+      <button class="btn-sub btn-block" style="margin-bottom:8px;" onclick="window.forceCloudUpload && window.forceCloudUpload()">⬆️ 今の端末の内容をクラウドへ上書き保存</button>
+      <button class="btn-danger btn-block" onclick="window.firebaseLogout && window.firebaseLogout()">ログアウト</button>
+    </div>
+  </div>
+</div>
+
 <!-- バックアップ＆復元モーダル -->
 <div id="modal-backup" class="modal-bg">
   <div class="modal-box">
@@ -642,9 +694,7 @@
     <label>レシピ名</label>
     <input type="text" id="rec-name" placeholder="例：からあげ（1kg）">
     <label>材料（1行に1つずつ入力・分量もOK）</label>
-    <textarea id="rec-ings" rows="6" placeholder="鶏もも肉 約1kg
-しょうゆ 大さじ2
-酒 大さじ1"></textarea>
+    <textarea id="rec-ings" rows="6" placeholder="鶏もも肉 約1kg&#10;しょうゆ 大さじ2&#10;酒 大さじ1"></textarea>
     <label>作り方メモ</label>
     <textarea id="rec-memo" rows="4" placeholder="下味をつけて30分置く…"></textarea>
     <div class="flex-row" style="margin-top:10px;">
@@ -730,16 +780,35 @@
     }
   }
 
-  function saveData() {
+  function saveData(skipCloud = false) {
     localStorage.setItem(STORE_KEY, JSON.stringify(appData));
     updateShopBadge();
+    if (!skipCloud && window.pushDataToCloud) {
+      window.pushDataToCloud(appData);
+    }
+  }
+
+  function applyIncomingData(newData) {
+    appData = {
+      menus: newData.menus && typeof newData.menus === 'object' ? newData.menus : {},
+      recipes: Array.isArray(newData.recipes) ? newData.recipes : [],
+      stocks: Array.isArray(newData.stocks) ? newData.stocks : [],
+      shopping: Array.isArray(newData.shopping) ? newData.shopping : [],
+      menuStartDate: newData.menuStartDate || ''
+    };
+    menuStartDateStr = appData.menuStartDate || formatDateKey(new Date());
+    saveData(true);
+    renderMenu();
+    renderRecipes();
+    renderStock();
+    renderShop();
   }
 
   function showToast(msg) {
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.classList.add('show');
-    setTimeout(() => el.classList.remove('show'), 2000);
+    setTimeout(() => el.classList.remove('show'), 2200);
   }
 
   function switchTab(tabId, title, btn) {
@@ -754,12 +823,16 @@
     document.getElementById(id).classList.remove('open');
   }
 
+  function openSyncModal() {
+    document.getElementById('modal-sync').classList.add('open');
+  }
+
   function escapeHtml(str) {
     return String(str)
-      .replace(/&/g, '&')
-      .replace(/</g, '<')
-      .replace(/>/g, '>')
-      .replace(/"/g, '"');
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   // ===== バックアップ・復元 =====
@@ -802,19 +875,8 @@
       }
       if (!confirm('今のデータを上書きして、貼り付けた内容で復元しますか？')) return;
 
-      appData = {
-        menus: parsed.menus && typeof parsed.menus === 'object' ? parsed.menus : {},
-        recipes: Array.isArray(parsed.recipes) ? parsed.recipes : [],
-        stocks: Array.isArray(parsed.stocks) ? parsed.stocks : [],
-        shopping: Array.isArray(parsed.shopping) ? parsed.shopping : [],
-        menuStartDate: parsed.menuStartDate || ''
-      };
-      menuStartDateStr = appData.menuStartDate || formatDateKey(new Date());
-      saveData();
-      renderMenu();
-      renderRecipes();
-      renderStock();
-      renderShop();
+      applyIncomingData(parsed);
+      saveData(false);
       closeModal('modal-backup');
       showToast('データを復元しました！');
     } catch (e) {
@@ -1316,6 +1378,139 @@
   renderStock();
   renderShop();
   updateShopBadge();
+</script>
+
+<!-- Firebase 連携（Googleログイン＋Firestoreリアルタイム自動同期） -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import {
+    getAuth,
+    GoogleAuthProvider,
+    signInWithPopup,
+    signInWithRedirect,
+    getRedirectResult,
+    signOut,
+    onAuthStateChanged
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import {
+    getFirestore,
+    doc,
+    setDoc,
+    onSnapshot
+  } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+  const firebaseConfig = {
+    apiKey: "AIzaSyD_ez_6kmo8Ab45G6VrYXpdGKBFUHunV_0",
+    authDomain: "kondate-app-9bb8f.firebaseapp.com",
+    projectId: "kondate-app-9bb8f",
+    storageBucket: "kondate-app-9bb8f.firebasestorage.app",
+    messagingSenderId: "365650446514",
+    appId: "1:365650446514:web:dce6822aa3ab656ad561ab",
+    measurementId: "G-2SLCTQR6WG"
+  };
+
+  const syncDot = document.getElementById('sync-dot');
+  const syncStatusText = document.getElementById('sync-status-text');
+  const loggedOutArea = document.getElementById('sync-logged-out-area');
+  const loggedInArea = document.getElementById('sync-logged-in-area');
+
+  function setSyncUI(state, message) {
+    syncDot.className = 'sync-dot' + (state ? ' ' + state : '');
+    syncStatusText.innerHTML = message;
+  }
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getFirestore(app);
+  const provider = new GoogleAuthProvider();
+
+  let currentUser = null;
+  let unsubscribeSnapshot = null;
+  let isRemoteUpdate = false;
+
+  getRedirectResult(auth).catch((err) => {
+    console.error(err);
+  });
+
+  window.firebaseLogin = async () => {
+    try {
+      await signInWithPopup(auth, provider);
+    } catch (err) {
+      if (err.code === 'auth/popup-blocked' || err.code === 'auth/popup-closed-by-user') {
+        await signInWithRedirect(auth, provider);
+      } else {
+        alert('ログインに失敗しました：' + err.message);
+      }
+    }
+  };
+
+  window.firebaseLogout = async () => {
+    if (!confirm('ログアウトしますか？（この端末内のデータは残ります）')) return;
+    await signOut(auth);
+    showToast('ログアウトしました');
+  };
+
+  window.pushDataToCloud = async (data) => {
+    if (!currentUser || isRemoteUpdate) return;
+    try {
+      setSyncUI('syncing', `状態：同期中…<br>アカウント：${currentUser.email}`);
+      const ref = doc(db, 'users', currentUser.uid, 'app', 'data');
+      await setDoc(ref, {
+        payload: JSON.stringify(data),
+        updatedAt: Date.now()
+      });
+      setSyncUI('online', `状態：✅ 自動同期オン<br>アカウント：${currentUser.email}<br>UID：${currentUser.uid}`);
+    } catch (err) {
+      console.error(err);
+      setSyncUI('error', `状態：⚠️ 保存エラー<br>${err.message}`);
+    }
+  };
+
+  window.forceCloudUpload = async () => {
+    if (!currentUser) return;
+    if (!confirm('今この端末に表示されている内容で、クラウドのデータを上書きしますか？')) return;
+    await window.pushDataToCloud(appData);
+    showToast('クラウドへ上書き保存しました！');
+  };
+
+  onAuthStateChanged(auth, (user) => {
+    currentUser = user;
+    if (unsubscribeSnapshot) {
+      unsubscribeSnapshot();
+      unsubscribeSnapshot = null;
+    }
+
+    if (user) {
+      loggedOutArea.style.display = 'none';
+      loggedInArea.style.display = 'block';
+      setSyncUI('syncing', `状態：クラウド接続中…<br>アカウント：${user.email}`);
+
+      const ref = doc(db, 'users', user.uid, 'app', 'data');
+      unsubscribeSnapshot = onSnapshot(ref, (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          if (d && d.payload) {
+            try {
+              isRemoteUpdate = true;
+              applyIncomingData(JSON.parse(d.payload));
+            } finally {
+              isRemoteUpdate = false;
+            }
+          }
+          setSyncUI('online', `状態：✅ 自動同期オン<br>アカウント：${user.email}<br>UID：${user.uid}`);
+        } else {
+          window.pushDataToCloud(appData);
+        }
+      }, (err) => {
+        console.error(err);
+        setSyncUI('error', `状態：⚠️ 読み込みエラー<br>Firestoreのルール設定を確認してください。<br>${err.message}`);
+      });
+    } else {
+      loggedOutArea.style.display = 'block';
+      loggedInArea.style.display = 'none';
+      setSyncUI('', '状態：未ログイン（この端末の中だけに保存されています）');
+    }
+  });
 </script>
 </body>
 </html>

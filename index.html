@@ -694,7 +694,9 @@
     <label>レシピ名</label>
     <input type="text" id="rec-name" placeholder="例：からあげ（1kg）">
     <label>材料（1行に1つずつ入力・分量もOK）</label>
-    <textarea id="rec-ings" rows="6" placeholder="鶏もも肉 約1kg&#10;しょうゆ 大さじ2&#10;酒 大さじ1"></textarea>
+    <textarea id="rec-ings" rows="6" placeholder="鶏もも肉 約1kg
+しょうゆ 大さじ2
+酒 大さじ1"></textarea>
     <label>作り方メモ</label>
     <textarea id="rec-memo" rows="4" placeholder="下味をつけて30分置く…"></textarea>
     <div class="flex-row" style="margin-top:10px;">
@@ -829,10 +831,10 @@
 
   function escapeHtml(str) {
     return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/&/g, '&')
+      .replace(/</g, '<')
+      .replace(/>/g, '>')
+      .replace(/"/g, '"');
   }
 
   // ===== バックアップ・復元 =====
@@ -1380,15 +1382,13 @@
   updateShopBadge();
 </script>
 
-<!-- Firebase 連携（Googleログイン＋Firestoreリアルタイム自動同期） -->
+<!-- Firebase 連携（Googleログイン＋Firestoreリアルタイム自動同期・ポップアップ専用） -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import {
     getAuth,
     GoogleAuthProvider,
     signInWithPopup,
-    signInWithRedirect,
-    getRedirectResult,
     signOut,
     onAuthStateChanged
   } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -1428,17 +1428,11 @@
   let unsubscribeSnapshot = null;
   let isRemoteUpdate = false;
 
-  getRedirectResult(auth).catch((err) => {
-    console.error(err);
-  });
-
   window.firebaseLogin = async () => {
     try {
       await signInWithPopup(auth, provider);
     } catch (err) {
-      if (err.code === 'auth/popup-blocked' || err.code === 'auth/popup-closed-by-user') {
-        await signInWithRedirect(auth, provider);
-      } else {
+      if (err.code !== 'auth/popup-closed-by-user') {
         alert('ログインに失敗しました：' + err.message);
       }
     }
